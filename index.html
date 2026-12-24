@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex,nofollow,noarchive" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Présentation de la maquette</title>
+    <style id="intro">
+      body {
+        margin: 0;
+        color: #132942;
+        font:
+          17px/1.6 system-ui,
+          sans-serif;
+      }
+      #waiting {
+        padding: 10vh 7vw;
+      }
+      h1 {
+        font-size: clamp(28px, 4vw, 54px);
+        font-weight: 500;
+        line-height: 1.15;
+        color: #123e80;
+      }
+      #waiting:before {
+        content: "";
+        display: block;
+        width: 60px;
+        height: 4px;
+        background: #b43522;
+      }
+      button {
+        font: inherit;
+        background: #123e80;
+        color: white;
+        padding: 10px 24px;
+        border: 0;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div id="waiting" role="status">
+        <h1>Ouverture de la maquette</h1>
+        <p>Chargement de la présentation...</p>
+        <noscript>Activez JavaScript pour ouvrir cette maquette.</noscript>
+      </div>
+    </div>
+    <script type="module">
+      const storage = "visite:" + location.pathname;
+      const fragment = new URLSearchParams(location.hash.slice(1));
+      const access = fragment.get("visite");
+      let code = access;
+      try {
+        if (!code) code = sessionStorage.getItem(storage);
+      } catch {}
+      function notice(title, text, retry = false) {
+        document.querySelector("h1").textContent = title;
+        document.querySelector("p").textContent = text;
+        if (retry) {
+          const b = document.createElement("button");
+          b.textContent = "Réessayer";
+          b.onclick = () => location.reload();
+          document.getElementById("waiting").append(b);
+        }
+      }
+      async function start() {
+        if (!code || !/^[a-f0-9]{64}$/.test(code)) {
+          notice(
+            "Lien de présentation requis",
+            "Ouvrez le lien complet reçu dans votre message pour consulter la maquette.",
+          );
+          return;
+        }
+        const secret = Uint8Array.from(code.match(/../g), (v) =>
+          parseInt(v, 16),
+        );
+        const key = await crypto.subtle.importKey(
+          "raw",
+          secret,
+          "AES-GCM",
+          false,
+          ["decrypt"],
+        );
+        async function read(name) {
+          const r = await fetch("./" + name, { referrerPolicy: "no-referrer" });
+          if (!r.ok) throw Error("Chargement interrompu");
+          const buf = new Uint8Array(await r.arrayBuffer());
+          return crypto.subtle.decrypt(
+            {
+              name: "AES-GCM",
+              iv: buf.slice(0, 12),
+              additionalData: new TextEncoder().encode(name),
+            },
+            key,
+            buf.subarray(12),
+          );
+        }
+        const app = JSON.parse(new TextDecoder().decode(await read("app.bin")));
+        if (access) {
+          try {
+            sessionStorage.setItem(storage, code);
+          } catch {}
+          history.replaceState(null, "", "#accueil");
+        }
+        const cache = new Map();
+        window.vsjLoad = (name) => {
+          if (!cache.has(name)) {
+            const get = () => read(app.files[name]);
+            cache.set(
+              name,
+              get()
+                .catch(get)
+                .then((bytes) =>
+                  URL.createObjectURL(
+                    new Blob([bytes], {
+                      type: name.endsWith(".png") ? "image/png" : "image/jpeg",
+                    }),
+                  ),
+                )
+                .catch((e) => {
+                  cache.delete(name);
+                  throw e;
+                }),
+            );
+          }
+          return cache.get(name);
+        };
+        const logo = await window.vsjLoad("logo-vsj.png");
+        window.vsjPhotos = { "logo-vsj.png": logo };
+        const icon = document.createElement("link");
+        icon.rel = "icon";
+        icon.href = logo;
+        document.head.append(icon);
+        document.getElementById("intro").textContent = app.css;
+        const script = document.createElement("script");
+        script.type = "module";
+        script.textContent = app.js;
+        document.body.append(script);
+      }
+      start().catch((e) =>
+        notice(
+          "Impossible d’ouvrir la présentation",
+          e.name === "OperationError"
+            ? "Vérifiez que le lien reçu est complet."
+            : "Vérifiez votre connexion puis réessayez.",
+          true,
+        ),
+      );
+    </script>
+  </body>
+</html>
